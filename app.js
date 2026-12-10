@@ -22,6 +22,8 @@ const state = {
   desaList: [],
   selayarBounds: null,
   isGeojsonLoaded: false,
+  period: null, // active entry of SlsLib.SLS_PERIODS
+  selectedAt: null, // point the user picked, if the selection came from a point
   // Excel multi-points state
   excelPoints: [],
   excelPointsLayer: null,
@@ -146,6 +148,7 @@ const DOM = {
   mitraBanner: document.getElementById('mitraBanner'),
   mitraBannerText: document.getElementById('mitraBannerText'),
   btnTheme: document.getElementById('btnTheme'),
+  periodSelect: document.getElementById('periodSelect'),
   panelResizer: document.getElementById('panelResizer'),
   mitraLegend: document.getElementById('mitraLegend'),
   btnLoadMitra: document.getElementById('btnLoadMitra'),
@@ -307,83 +310,30 @@ function getBasemapLabel(type) {
 }
 
 /**
- * 3. Load & Process GeoJSON Dataset
+ * 3. Load & Process GeoJSON Dataset (one SLS map per period)
  */
-async function loadGeoJsonData() {
+async function loadGeoJsonData(period, { initial = false } = {}) {
+  DOM.periodSelect.disabled = true;
+  DOM.loadingOverlay.classList.remove('hidden', 'opacity-0');
   try {
-    DOM.loadingText.textContent = 'Mengunduh batas wilayah SLS Kepulauan Selayar...';
-    const response = await fetch('./Final_SLS_202517301.geojson');
+    DOM.loadingText.textContent = `Mengunduh batas SLS ${period.label}...`;
+    const response = await fetch(`./${period.file}`);
     if (!response.ok) {
       throw new Error(`HTTP error: ${response.status}`);
     }
 
     const data = await response.json();
-    state.geojsonData = data;
+    DOM.loadingText.textContent = `Memproses ${data.features.length} wilayah SLS & indeks spasial...`;
+    applySlsData(data, period);
 
-    DOM.loadingText.textContent = 'Memproses 721 wilayah SLS & indeks spasial...';
-
-    // Calculate BBOX and extract hierarchy with administrative codes
-    const kecMap = new Map();
-    const desaMap = new Map();
-
-    data.features.forEach((feature, index) => {
-      const bbox = computeFeatureBbox(feature);
-      state.featuresWithBbox.push({
-        index,
-        feature,
-        bbox // [minLng, minLat, maxLng, maxLat]
-      });
-
-      const p = feature.properties;
-      const nmkec = (p.nmkec || '').trim();
-      const nmdesa = (p.nmdesa || '').trim();
-      const kdkec = (p.kdkec || '').trim();
-      const kddesa = (p.kddesa || '').trim();
-
-      if (nmkec && !kecMap.has(nmkec)) {
-        kecMap.set(nmkec, kdkec);
-      }
-      const desaKey = `${nmkec}|${nmdesa}`;
-      if (nmkec && nmdesa && !desaMap.has(desaKey)) {
-        desaMap.set(desaKey, { kec: nmkec, desa: nmdesa, kdkec, kddesa });
-      }
-    });
-
-    state.kecamatanList = Array.from(kecMap.entries())
-      .map(([name, code]) => ({ name, code }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-
-    state.desaList = Array.from(desaMap.values())
-      .sort((a, b) => a.desa.localeCompare(b.desa));
-
-    // Render Layer on Map
-    state.geojsonLayer = L.geoJSON(data, {
-      style: getSlsNormalStyle,
-      onEachFeature: (feature, layer) => {
-        const p = feature.properties;
-        const tooltipContent = `<b>[${p.kdsls || '-'}] ${p.nmsls || 'SLS'}</b><br>[${p.kddesa || '-'}] Desa ${p.nmdesa}, [${p.kdkec || '-'}] Kec ${p.nmkec}`;
-        layer.bindTooltip(tooltipContent, {
-          sticky: true,
-          className: isSatelliteBasemap() ? 'sls-tooltip satellite-tooltip' : 'sls-tooltip',
-          direction: 'top'
-        });
-
-        // Click on polygon
-        layer.on('click', (e) => {
-          L.DomEvent.stopPropagation(e);
-          setClickMarker(e.latlng.lat, e.latlng.lng);
-          selectFeature(feature, e.latlng);
-        });
-      }
-    }).addTo(state.map);
-
-    // Compute overall bounds for Selayar
-    state.selayarBounds = state.geojsonLayer.getBounds();
-    state.map.fitBounds(state.selayarBounds, { padding: [20, 20] });
-
-    populateFilterDropdowns();
+    if (initial) {
+      state.map.fitBounds(state.selayarBounds, { padding: [20, 20] });
+    } else {
+      refreshAfterPeriodChange();
+    }
 
     state.isGeojsonLoaded = true;
+    DOM.periodSelect.value = period.id;
 
     // Fade out loading screen
     DOM.loadingOverlay.classList.add('opacity-0');
@@ -392,12 +342,92 @@ async function loadGeoJsonData() {
       if (state.map) state.map.invalidateSize();
     }, 300);
 
-    showToast('Batas SLS Kepulauan Selayar siap digunakan!', 'success');
+    showToast(initial
+      ? `Batas SLS ${period.label} siap digunakan!`
+      : `Peta SLS diganti ke ${period.label}.`, 'success');
   } catch (err) {
     console.error('Error loading GeoJSON:', err);
-    DOM.loadingText.textContent = `Gagal memuat data: ${err.message}`;
-    showToast('Gagal memuat file GeoJSON. Pastikan file tersedia di repositori.', 'error');
+    if (initial) {
+      DOM.loadingText.textContent = `Gagal memuat data: ${err.message}`;
+    } else {
+      // The previous map is still on screen and usable: keep it.
+      DOM.loadingOverlay.classList.add('hidden');
+      if (state.period) DOM.periodSelect.value = state.period.id;
+    }
+    showToast(`Gagal memuat peta SLS ${period.label}. Periksa koneksi lalu coba lagi.`, 'error');
+  } finally {
+    DOM.periodSelect.disabled = false;
   }
+}
+
+/** Replace the SLS layer and every index derived from it with `data`. */
+function applySlsData(data, period) {
+  if (state.geojsonLayer) state.map.removeLayer(state.geojsonLayer);
+  state.geojsonData = data;
+  state.period = period;
+  state.featuresWithBbox = [];
+  state.featuresById = null;
+
+  // Calculate BBOX and extract hierarchy with administrative codes
+  const kecMap = new Map();
+  const desaMap = new Map();
+
+  data.features.forEach((feature, index) => {
+    const bbox = computeFeatureBbox(feature);
+    state.featuresWithBbox.push({
+      index,
+      feature,
+      bbox // [minLng, minLat, maxLng, maxLat]
+    });
+
+    const p = feature.properties;
+    const nmkec = (p.nmkec || '').trim();
+    const nmdesa = (p.nmdesa || '').trim();
+    const kdkec = (p.kdkec || '').trim();
+    const kddesa = (p.kddesa || '').trim();
+
+    if (nmkec && !kecMap.has(nmkec)) {
+      kecMap.set(nmkec, kdkec);
+    }
+    const desaKey = `${nmkec}|${nmdesa}`;
+    if (nmkec && nmdesa && !desaMap.has(desaKey)) {
+      desaMap.set(desaKey, { kec: nmkec, desa: nmdesa, kdkec, kddesa });
+    }
+  });
+
+  state.kecamatanList = Array.from(kecMap.entries())
+    .map(([name, code]) => ({ name, code }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  state.desaList = Array.from(desaMap.values())
+    .sort((a, b) => a.desa.localeCompare(b.desa));
+
+  // Render Layer on Map
+  state.geojsonLayer = L.geoJSON(data, {
+    style: getSlsNormalStyle,
+    onEachFeature: (feature, layer) => {
+      const p = feature.properties;
+      const tooltipContent = `<b>[${p.kdsls || '-'}] ${p.nmsls || 'SLS'}</b><br>[${p.kddesa || '-'}] Desa ${p.nmdesa}, [${p.kdkec || '-'}] Kec ${p.nmkec}`;
+      layer.bindTooltip(tooltipContent, {
+        sticky: true,
+        className: isSatelliteBasemap() ? 'sls-tooltip satellite-tooltip' : 'sls-tooltip',
+        direction: 'top'
+      });
+
+      // Click on polygon
+      layer.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        setClickMarker(e.latlng.lat, e.latlng.lng);
+        selectFeature(feature, e.latlng);
+      });
+    }
+  }).addTo(state.map);
+
+  // Compute overall bounds for Selayar
+  state.selayarBounds = state.geojsonLayer.getBounds();
+
+  populateFilterDropdowns();
+  applyLayerOrder();
 }
 
 /**
@@ -608,6 +638,7 @@ function selectFeature(feature, clickLatLng = null, gpsAccuracy = null) {
 
   state.selectedFeature = feature;
   state.selectedCenterLatLng = centerLatLng;
+  state.selectedAt = clickLatLng ? { lat: clickLatLng.lat, lng: clickLatLng.lng } : null;
 
   // Format codes for SLS, Desa, and Kecamatan
   const slsCode = p.kdsls ? `[${p.kdsls}] ` : '';
@@ -636,7 +667,7 @@ function selectFeature(feature, clickLatLng = null, gpsAccuracy = null) {
   DOM.btnGoogleMaps.href = `https://www.google.com/maps/dir/?api=1&destination=${displayLat},${displayLng}`;
 
   // Store data for share
-  DOM.btnShareInfo.dataset.shareText = `📍 Informasi SLS Kepulauan Selayar:\n• SLS: ${slsCode}${p.nmsls || '-'}\n• Wilayah: ${desaCode}Desa ${p.nmdesa || '-'}, ${kecCode}Kec ${p.nmkec || '-'}\n• ID SLS: ${p.idsls}\n• Titik: ${displayLat}, ${displayLng}\n• Maps: https://www.google.com/maps?q=${displayLat},${displayLng}`;
+  DOM.btnShareInfo.dataset.shareText = `📍 Informasi SLS Kepulauan Selayar:\n• SLS: ${slsCode}${p.nmsls || '-'}\n• Wilayah: ${desaCode}Desa ${p.nmdesa || '-'}, ${kecCode}Kec ${p.nmkec || '-'}\n• ID SLS: ${p.idsls}\n• Peta SLS: ${state.period ? state.period.label : '-'}\n• Titik: ${displayLat}, ${displayLng}\n• Maps: https://www.google.com/maps?q=${displayLat},${displayLng}`;
 
   renderSampelInfo(feature);
   renderMitraSection(feature);
@@ -1340,6 +1371,8 @@ function populateFilterDropdowns() {
     opt.textContent = `[${k.code}] Kec. ${k.name}`;
     DOM.filterKecamatan.appendChild(opt);
   });
+  // Let the kecamatan handler clear the desa/SLS lists and the apply button
+  DOM.filterKecamatan.dispatchEvent(new Event('change'));
 }
 
 /**
@@ -1544,7 +1577,7 @@ function initExcelModal() {
   DOM.btnDownloadExcelTemplate.addEventListener('click', downloadExcelTemplate);
 
   // Process Button
-  DOM.btnProcessExcelData.addEventListener('click', processExcelCoordinates);
+  DOM.btnProcessExcelData.addEventListener('click', () => processExcelCoordinates());
 
   // View on Map & Export
   DOM.btnViewExcelOnMap.addEventListener('click', () => {
@@ -1693,7 +1726,7 @@ function populateExcelColumnSelectors() {
   if (detectedLabel) DOM.selectLabelCol.value = detectedLabel;
 }
 
-function processExcelCoordinates() {
+function processExcelCoordinates({ quiet = false } = {}) {
   const latCol = DOM.selectLatCol.value;
   const lngCol = DOM.selectLngCol.value;
   const labelCol = DOM.selectLabelCol.value;
@@ -1785,7 +1818,7 @@ function processExcelCoordinates() {
   renderExcelResultsTable('all');
   lucide.createIcons();
 
-  showToast(`Verifikasi selesai: ${inCount} titik di dalam SLS, ${outCount} titik di luar Selayar.`, 'success');
+  if (!quiet) showToast(`Verifikasi selesai: ${inCount} titik di dalam SLS, ${outCount} titik di luar Selayar.`, 'success');
 }
 
 function renderExcelResultsTable(filter = 'all') {
@@ -1873,7 +1906,7 @@ function focusExcelPointOnMap(index) {
   }
 }
 
-function plotExcelPointsOnMap() {
+function plotExcelPointsOnMap({ quiet = false } = {}) {
   if (!state.map) return;
 
   if (state.excelPointsLayer) {
@@ -1971,13 +2004,13 @@ function plotExcelPointsOnMap() {
   state.excelPointsLayer = layerGroup.addTo(state.map);
   state.isExcelLayerVisible = true;
 
-  if (latLngs.length > 0) {
+  if (latLngs.length > 0 && !quiet) {
     const bounds = L.latLngBounds(latLngs);
     state.map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16, animate: true });
   }
 
   updateExcelFloatingWidget();
-  showToast(`Menampilkan ${validPoints.length} titik koordinat dari Excel di peta.`, 'info');
+  if (!quiet) showToast(`Menampilkan ${validPoints.length} titik koordinat dari Excel di peta.`, 'info');
 }
 
 function updateExcelFloatingWidget() {
@@ -2047,7 +2080,8 @@ function exportVerifiedExcel() {
       'DESA_TERDETEKSI': p.nmdesa || '',
       'KODE_KEC': p.kdkec || '',
       'KECAMATAN_TERDETEKSI': p.nmkec || '',
-      'KABUPATEN': p.nmkab || ''
+      'KABUPATEN': p.nmkab || '',
+      'PETA_SLS': state.period ? state.period.label : ''
     };
 
     return { ...originalRow, ...verified };
@@ -2241,7 +2275,7 @@ function exitMitraMode() {
   updateMitraUi();
   DOM.mitraSection.classList.add('hidden');
   if (state.selectedFeature && DOM.bottomSheet.classList.contains('show-drawer')) {
-    selectFeature(state.selectedFeature, state.selectedCenterLatLng);
+    selectFeature(state.selectedFeature, state.selectedAt);
   }
 }
 
@@ -2529,10 +2563,8 @@ async function handleSampelFile(file) {
     return;
   }
 
-  const { matched, failed } = SlsLib.matchEntries(best.parsed.entries, state.geojsonData.features);
-  state.sampel = { fileName: file.name, total: best.parsed.entries.length, matched, failed };
-  state.sampelByKey = new Map();
-  matched.forEach((m) => state.sampelByKey.set(SlsLib.canonicalId(m.features[0].properties), m));
+  state.sampel = { fileName: file.name, entries: best.parsed.entries, total: best.parsed.entries.length };
+  matchSampel();
 
   plotSampel();
   renderSampelResult();
@@ -2540,7 +2572,17 @@ async function handleSampelFile(file) {
   if (state.selectedFeature) renderSampelInfo(state.selectedFeature);
 }
 
-function plotSampel() {
+/** Match the uploaded sample rows against the SLS map that is currently loaded. */
+function matchSampel() {
+  const s = state.sampel;
+  const { matched, failed } = SlsLib.matchEntries(s.entries, state.geojsonData.features);
+  s.matched = matched;
+  s.failed = failed;
+  state.sampelByKey = new Map();
+  matched.forEach((m) => state.sampelByKey.set(SlsLib.canonicalId(m.features[0].properties), m));
+}
+
+function plotSampel({ zoom = true } = {}) {
   if (state.sampelLayer) {
     state.map.removeLayer(state.sampelLayer);
     state.sampelLayer = null;
@@ -2553,7 +2595,7 @@ function plotSampel() {
   state.sampelLayer = L.geoJSON(features, { style: SAMPEL_STYLE, interactive: false }).addTo(state.map);
   DOM.sampelWidgetTitle.textContent = `${total} SLS Sampel`;
   applyLayerOrder();
-  zoomToSampel();
+  if (zoom) zoomToSampel();
 }
 
 function zoomToSampel() {
@@ -2665,6 +2707,103 @@ function downloadSampelFailed() {
   XLSX.writeFile(wb, 'SLS_Sampel_Gagal_Dicocokkan.xlsx');
 }
 
+
+/* ------------------------------ map period ------------------------------ */
+
+const PERIOD_KEY = 'sls-period';
+
+/** Fill the period picker and return the period to load first. */
+function initPeriodSelect() {
+  DOM.periodSelect.innerHTML = SlsLib.SLS_PERIODS
+    .map((p) => `<option value="${p.id}">${escapeHtml(p.short)}</option>`).join('');
+  let saved = null;
+  try { saved = localStorage.getItem(PERIOD_KEY); } catch (e) { /* private mode */ }
+  const period = SlsLib.resolvePeriod(saved);
+  DOM.periodSelect.value = period.id;
+  placePeriodSelect();
+  window.matchMedia(PANEL_DOCKED_QUERY).addEventListener('change', placePeriodSelect);
+  DOM.periodSelect.addEventListener('change', () => {
+    const next = SlsLib.resolvePeriod(DOM.periodSelect.value);
+    if (state.period && next.id === state.period.id) return;
+    try { localStorage.setItem(PERIOD_KEY, next.id); } catch (e) { /* private mode */ }
+    loadGeoJsonData(next);
+  });
+  return period;
+}
+
+/** Top bar on wide screens; on phones the top bar is too narrow, so use the panel. */
+function placePeriodSelect() {
+  const docked = window.matchMedia(PANEL_DOCKED_QUERY).matches;
+  const slot = document.getElementById(docked ? 'periodSlotTop' : 'periodSlotPanel');
+  if (DOM.periodSelect.parentElement !== slot) slot.appendChild(DOM.periodSelect);
+  document.getElementById('periodSlotPanel').classList.toggle('hidden', docked);
+}
+
+/**
+ * Everything that pointed at features of the previous map is re-resolved
+ * against the new one. A point the user picked is looked up again (the SLS
+ * under it may differ between periods); a selection without a point keeps its
+ * SLS code if that code still exists.
+ */
+function refreshAfterPeriodChange() {
+  DOM.searchSuggestions.classList.add('hidden');
+
+  const prev = state.selectedFeature;
+  const at = state.selectedAt;
+  const drawerShown = DOM.bottomSheet.classList.contains('show-drawer');
+  const wasMinimized = state.isDrawerMinimized;
+
+  if (state.highlightLayer) {
+    state.map.removeLayer(state.highlightLayer);
+    state.highlightLayer = null;
+  }
+
+  let next = null;
+  if (prev && at) {
+    next = findSlsByCoordinate(at.lat, at.lng);
+  } else if (prev) {
+    const same = getFeaturesById().get(SlsLib.canonicalId(prev.properties)) || [];
+    next = same.find((f) => f.properties.idsubsls === prev.properties.idsubsls) || same[0] || null;
+  }
+
+  if (next) {
+    selectFeature(next, at);
+    if (!drawerShown) closeDrawer(false);
+    if (wasMinimized) minimizeDrawer();
+  } else {
+    if (prev) {
+      showToast('SLS yang dipilih tidak ada di peta periode ini.', 'warning');
+      if (state.clickMarker) {
+        state.map.removeLayer(state.clickMarker);
+        state.clickMarker = null;
+      }
+    }
+    state.selectedFeature = null;
+    state.selectedCenterLatLng = null;
+    state.selectedAt = null;
+    closeDrawer(true);
+  }
+
+  if (state.sampel) {
+    matchSampel();
+    plotSampel({ zoom: false });
+    renderSampelResult();
+    if (state.selectedFeature) renderSampelInfo(state.selectedFeature);
+  }
+
+  if (state.excelPoints.length > 0) {
+    processExcelCoordinates({ quiet: true });
+    if (state.excelPointsLayer) {
+      const wasVisible = state.isExcelLayerVisible;
+      plotExcelPointsOnMap({ quiet: true });
+      if (!wasVisible) {
+        state.map.removeLayer(state.excelPointsLayer);
+        state.isExcelLayerVisible = false;
+      }
+    }
+  }
+  applyLayerOrder();
+}
 
 /* ------------------------------ theme ------------------------------ */
 
@@ -2842,8 +2981,8 @@ function initApp() {
     new ResizeObserver(() => state.map && state.map.invalidateSize()).observe(document.getElementById('mapArea'));
   }
 
-  // Load geojson data
-  loadGeoJsonData();
+  // Load the SLS map of the chosen (or newest) period
+  loadGeoJsonData(initPeriodSelect(), { initial: true });
 
   // Service Worker
   registerServiceWorker();

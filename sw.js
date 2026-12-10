@@ -1,5 +1,5 @@
 // Service Worker for SLS Finder Kepulauan Selayar
-const CACHE_NAME = 'sls-selayar-v16';
+const CACHE_NAME = 'sls-selayar-v17';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -7,7 +7,8 @@ const ASSETS_TO_CACHE = [
   './app.js',
   './lib/slslib.js',
   './manifest.json',
-  './Final_SLS_202517301.geojson'
+  // Default (newest) SLS map. Older periods are cached the first time they are opened.
+  './data/sls_7301_2026_s2.geojson'
 ];
 
 self.addEventListener('install', (event) => {
@@ -59,11 +60,13 @@ self.addEventListener('fetch', (event) => {
         return cachedResponse;
       }
       return fetch(event.request).then((networkResponse) => {
-        // Cache external scripts & fonts dynamically if valid response
+        // Cache SLS maps, external scripts & fonts dynamically if valid response
+        const isSlsMap = url.origin === self.location.origin && url.pathname.endsWith('.geojson');
         if (
           networkResponse &&
           networkResponse.status === 200 &&
-          (event.request.url.includes('unpkg.com') ||
+          (isSlsMap ||
+           event.request.url.includes('unpkg.com') ||
            event.request.url.includes('cdn.jsdelivr.net') ||
            event.request.url.includes('cdn.tailwindcss.com') ||
            event.request.url.includes('fonts.googleapis.com'))

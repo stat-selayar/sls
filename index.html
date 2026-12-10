@@ -100,6 +100,12 @@
       <button id="btnOpenCoordModal" type="button" class="chip chip-icon" aria-label="Cek koordinat" title="Cek koordinat (satu titik atau upload Excel)">
         <i data-lucide="map-pin" class="w-5 h-5"></i>
       </button>
+      <!-- Map period picker lives here on wide screens and moves to the panel on phones -->
+      <span id="periodSlotTop" class="contents">
+        <select id="periodSelect" class="field period-select" aria-label="Periode peta SLS" title="Periode peta SLS">
+          <!-- Filled from SlsLib.SLS_PERIODS -->
+        </select>
+      </span>
       <button id="btnTheme" type="button" class="chip chip-icon ml-auto" aria-label="Ganti ke tema terang" title="Ganti ke tema terang">
         <i data-lucide="sun" id="themeIcon" class="w-5 h-5"></i>
       </button>
@@ -160,6 +166,9 @@
           <i data-lucide="target" class="w-4 h-4"></i>
           <span>Upload Sampel</span>
         </button>
+        <div id="periodSlotPanel" class="hidden col-span-2 flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-slate-300">Periode peta SLS</span>
+        </div>
       </div>
 
       <div id="panelScroll" class="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
@@ -769,7 +778,7 @@
   <div id="loadingOverlay" class="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-md flex flex-col items-center justify-center text-white p-6 transition-opacity duration-300">
     <div class="w-14 h-14 border-4 border-primary border-t-transparent rounded-full animate-spin mb-4"></div>
     <h2 class="text-lg font-bold">Memuat Peta SLS Selayar...</h2>
-    <p class="text-xs text-slate-300 mt-1" id="loadingText">Menyiapkan 721 poligon batas SLS 2025...</p>
+    <p class="text-xs text-slate-300 mt-1" id="loadingText">Menyiapkan peta batas SLS...</p>
   </div>
 
   <!-- Main JavaScript Logic -->
