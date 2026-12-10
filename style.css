@@ -609,6 +609,10 @@ body.is-resizing #map { pointer-events: none; }
   font-size: 0.875rem;
 }
 .field-sm { height: 36px; font-size: 0.75rem; padding: 0 0.5rem; }
+/* Map period picker in the top bar: as tall as the chips, only as wide as its text */
+.period-select { width: auto; flex-shrink: 0; padding: 0 0.5rem; border-radius: 1rem; background: rgb(var(--slate-900) / 0.95); font-weight: 600; cursor: pointer; }
+.period-select:hover { background: rgb(var(--slate-800)); }
+.period-select:disabled { cursor: progress; }
 .field:focus { outline: 2px solid rgb(var(--sky-400) / 0.6); outline-offset: 0; border-color: rgb(var(--sky-400)); }
 .field:disabled { opacity: 0.45; cursor: not-allowed; }
 

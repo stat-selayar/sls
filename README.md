@@ -49,6 +49,11 @@ WebGIS modern, cepat, dan ringan berbasis static HTML/JS untuk mendeteksi posisi
     - Tombol bulan/matahari di pojok kanan atas. Pilihan tersimpan di perangkat; bila belum memilih, tema default adalah terang.
 13. **Panel Kanan Bisa Diubah Ukurannya**:
     - Tarik tepi kiri panel (laptop) atau bilah di atasnya (HP). Keyboard: panah, `Home`, `End`; klik dua kali untuk mengembalikan ukuran awal. Ukuran tersimpan.
+14. **Pilih Periode Peta SLS**:
+    - Pilihan di top bar: **2026 S2** (default) atau **2025 S1**. Tidak ada peta 2026 Semester 1. Pilihan tersimpan di perangkat.
+    - Saat periode diganti, titik yang sedang dipilih dicek ulang ke peta baru; pilihan dari pencarian/filter dipertahankan bila kode SLS-nya masih ada. Hasil upload koordinat Excel dan SLS sampel ikut dicocokkan ulang.
+    - Hasil ekspor Excel mencantumkan kolom `PETA_SLS` (periode peta yang dipakai).
+    - Menambah periode baru: taruh file di `data/` lalu tambahkan satu baris di `SLS_PERIODS` (`lib/slslib.js`).
 
 ---
 
@@ -56,7 +61,9 @@ WebGIS modern, cepat, dan ringan berbasis static HTML/JS untuk mendeteksi posisi
 
 ```
 SLSelayar/
-├── Final_SLS_202517301.geojson    # Dataset resmi 721 batas SLS Kep. Selayar (BPS 2025.1)
+├── data/
+│   ├── sls_7301_2026_s2.geojson   # Batas SLS 2026 Semester 2 (718 SLS, default)
+│   └── sls_7301_2025_s1.geojson   # Batas SLS 2025 Semester 1 (721 SLS)
 ├── index.html                     # Antarmuka utama aplikasi
 ├── app.js                         # Logika peta, spatial engine (PIP), pencarian, & GPS
 ├── style.css                      # Styling kustom, animasi drawer, & marker
@@ -130,8 +137,15 @@ Aplikasi ini dapat di-deploy ke GitHub Pages dengan 2 cara mudah:
 ---
 
 ## 📊 Spesifikasi Dataset
-- **Sumber**: Wilayah Kerja Statistik (Wilkerstat) BPS Semester 1 2025
-- **Jumlah SLS**: 721 SLS
+- **Sumber**: Wilayah Kerja Statistik (Wilkerstat) BPS
+
+| Periode | File | Jumlah SLS (poligon) |
+|---|---|---|
+| 2026 Semester 2 | `data/sls_7301_2026_s2.geojson` | 718 |
+| 2025 Semester 1 | `data/sls_7301_2025_s1.geojson` | 721 |
+
+- Atribut `periode` di file 2026 masih bertuliskan `2025_1` (tidak diperbarui); periode yang ditampilkan aplikasi diambil dari daftar `SLS_PERIODS`, bukan dari atribut itu.
+- Atribut `luas` di file 2026 belum dihitung ulang setelah batas digeser, jadi "Estimasi Luas" untuk sebagian SLS 2026 bisa meleset.
 - **Jumlah Kecamatan**: 11 Kecamatan
 - **Jumlah Desa/Kelurahan**: 88 Desa/Kelurahan
 - **Sistem Koordinat**: WGS84 (EPSG:4326)

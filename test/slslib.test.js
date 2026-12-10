@@ -5,8 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Lib = require('../lib/slslib.js');
 
-const geo = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'Final_SLS_202517301.geojson'), 'utf8'));
-const features = geo.features;
+const readGeo = (file) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
+const periodFile = (id) => Lib.SLS_PERIODS.find((p) => p.id === id).file;
+// The DSLS fixtures below were written against the 2025 map.
+const features = readGeo(periodFile('2025s1')).features;
 
 // Synthetic sheet shaped like the real DSLS tab: title rows, a header whose
 // code/name columns are paired, a "Petugas" sub-header, unpadded SLS codes,
@@ -119,6 +121,40 @@ test('canonicalId agrees with idsubsls for every feature, unlike the idsls prope
     if (p.idsls !== Lib.canonicalId(p)) idslsMismatches++;
   }
   assert.equal(idslsMismatches, 3, 'known data quirk: 3 features have a stale idsls');
+});
+
+/* ------------------------------ map periods ------------------------------ */
+
+test('SLS_PERIODS lists 2026 S2 first and 2025 S1, with no 2026 S1', () => {
+  assert.deepEqual(Lib.SLS_PERIODS.map((p) => p.id), ['2026s2', '2025s1']);
+  assert.equal(Lib.DEFAULT_PERIOD_ID, '2026s2');
+});
+
+test('resolvePeriod uses a known saved id and falls back to the newest map', () => {
+  assert.equal(Lib.resolvePeriod('2025s1').id, '2025s1');
+  assert.equal(Lib.resolvePeriod('2026s2').id, '2026s2');
+  assert.equal(Lib.resolvePeriod(null).id, '2026s2');
+  assert.equal(Lib.resolvePeriod('2026s1').id, '2026s2');
+});
+
+for (const period of Lib.SLS_PERIODS) {
+  test(`data file for ${period.label} loads and covers all of Selayar`, () => {
+    const fc = readGeo(period.file);
+    assert.equal(fc.type, 'FeatureCollection');
+    const props = fc.features.map((f) => f.properties);
+    assert.ok(props.every((p) => p.kdprov === '73' && p.kdkab === '01'));
+    assert.equal(new Set(props.map((p) => p.kdkec)).size, 11);
+    assert.equal(new Set(props.map((p) => p.kdkec + p.kddesa)).size, 88);
+    assert.equal(new Set(props.map((p) => p.idsubsls)).size, fc.features.length, 'idsubsls is unique');
+    for (const p of props) assert.equal(Lib.canonicalId(p), p.idsubsls.slice(0, 14));
+  });
+}
+
+test('the 2026 S2 map drops 3 SLS and fixes the stale idsls of 2025', () => {
+  const f2026 = readGeo(periodFile('2026s2')).features;
+  assert.equal(features.length, 721);
+  assert.equal(f2026.length, 718);
+  assert.equal(f2026.filter((f) => f.properties.idsls !== Lib.canonicalId(f.properties)).length, 0);
 });
 
 /* ------------------------------- mitra ------------------------------- */
